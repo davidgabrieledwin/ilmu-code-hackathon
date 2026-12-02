@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum ArticleStatus {
+  PENDING
+  REVIEWED
+  PUBLISHED
+  REJECTED
+}
+
+enum BiasLean {
+  LEFT
+  LEAN_LEFT
+  CENTER
+  LEAN_RIGHT
+  RIGHT
+  UNKNOWN
+}
+
+model Source {
+  id        Int       @id @default(autoincrement())
+  name      String
+  url       String    @unique
+  rssUrl    String?
+  type      String    @default("rss")
+  country   String?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  articles  Article[]
+
+  @@map("sources")
+}
+
+model Topic {
+  id       Int       @id @default(autoincrement())
+  slug     String    @unique
+  name     String
+  color    String    @default("#2563eb")
+  articles Article[]
+
+  @@map("topics")
+}
+
+model Article {
+  id            Int                   @id @default(autoincrement())
+  title         String
+  originalTitle String?
+  url           String                @unique
+  sourceId      Int
+  source        Source                @relation(fields: [sourceId], references: [id])
+  topicId       Int?
+  topic         Topic?                @relation(fields: [topicId], references: [id])
+  summary       String?
+  content       String?
+  publishedAt   DateTime?
+  ingestedAt    DateTime              @default(now())
+  status        ArticleStatus         @default(PENDING)
+  biasLean      BiasLean              @default(UNKNOWN)
+  biasScore     Float?
+  aiProcessed   Boolean               @default(false)
+  chatCitations ChatMessageCitation[]
+
+  @@index([status, publishedAt])
+  @@index([topicId])
+  @@map("articles")
+}
+
+model ChatSession {
+  id        String        @id @default(cuid())
+  createdAt DateTime      @default(now())
+  messages  ChatMessage[]
+
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id        String                @id @default(cuid())
+  sessionId String
+  session   ChatSession           @relation(fields: [sessionId], references: [id])
+  role      String
+  content   String
+  citations ChatMessageCitation[]
+  createdAt DateTime              @default(now())
+
+  @@index([sessionId])
+  @@map("chat_messages")
+}
+
+model ChatMessageCitation {
+  id        Int         @id @default(autoincrement())
+  messageId String
+  message   ChatMessage @relation(fields: [messageId], references: [id])
+  articleId Int
+  article   Article     @relation(fields: [articleId], references: [id])
+
+  @@map("chat_message_citations")
+}
+
+model PipelineRun {
+  id         Int       @id @default(autoincrement())
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  fetched    Int       @default(0)
+  processed  Int       @default(0)
+  errors     Int       @default(0)
+  log        String?
+
+  @@map("pipeline_runs")
+}
