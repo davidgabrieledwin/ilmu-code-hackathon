@@ -3,6 +3,11 @@
 > AI news company for politics & policy. This document describes the current
 > (hackathon) architecture and the production evolution path.
 
+![PolicyPulse Architecture](docs/architecture.png)
+
+The editable diagram source lives at [`docs/architecture.drawio`](docs/architecture.drawio)
+(open it with [draw.io](https://app.diagrams.net) or the desktop app).
+
 ## 1. System overview
 
 ```
