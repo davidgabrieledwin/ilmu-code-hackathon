@@ -1,0 +1,141 @@
+# PolicyPulse Project Documentation Content
+# Shared source of truth for DOCX and PDF generation.
+
+meta:
+  title: "PolicyPulse — AI News Company for Politics & Policy"
+  subtitle: "Project Documentation, Security Review & Improvement Roadmap"
+  author: "davidgabrieledwin"
+  date: "December 3, 2026"
+  repo: "github.com/davidgabrieledwin/ilmu-code-hackathon"
+
+sections:
+
+  - heading: "1. Executive Summary"
+    blocks:
+      - p: "PolicyPulse is a full-stack AI news company platform focused on politics and policy. It ingests political news from RSS sources, uses AI to summarize articles, classify them into eight policy topics, and score their political bias, then publishes the results through a reader-facing news site, a citation-grounded policy Q&A assistant, and an editor dashboard with a human review gate."
+      - p: "The platform is built as a single Next.js 16 application (TypeScript, App Router, Tailwind CSS) backed by Prisma and SQLite, with a pluggable AI engine that calls the ILMU API when an API key is configured and falls back to deterministic offline heuristics otherwise. This dual-mode design means the platform is fully demonstrable with zero configuration while remaining production-grade when a key is supplied."
+      - bullets:
+          - "AI news pipeline: RSS ingestion, summarization, topic classification, bias scoring"
+          - "Reader site: feed with topic filters and search, article pages with a visual bias meter"
+          - "Ask PolicyPulse: Q&A chatbot grounded strictly in the ingested corpus, always citing sources"
+          - "Editor dashboard: source management, pipeline runs, publish/reject review queue"
+
+  - heading: "2. System Architecture"
+    blocks:
+      - p: "The application is organized in four layers inside a single Next.js container. External RSS sources feed the ingestion layer, which passes raw articles to the AI engine, whose output is persisted through the data layer and finally surfaced by the presentation and API layer."
+      - image: "docs/architecture.png"
+        caption: "Figure 1 — PolicyPulse system architecture (source: docs/architecture.drawio)"
+      - h3: "2.1 Ingestion Layer (src/lib/pipeline.ts)"
+      - bullets:
+          - "Polls every active Source row's RSS/Atom feed with a custom, dependency-free, CDATA-aware XML parser"
+          - "Deduplicates articles on a unique URL constraint, making pipeline re-runs idempotent"
+          - "Records every execution as a PipelineRun audit entry (fetched, processed, errors, log)"
+          - "Triggered manually via POST /api/pipeline; designed for future cron scheduling"
+      - h3: "2.2 AI Engine (src/lib/ai.ts)"
+      - p: "One interface, two swappable backends selected at runtime by the presence of ILMU_API_KEY. The ILMU backend uses JSON-mode chat completions with constrained prompts; the heuristic backend uses keyword scoring against the topic taxonomy and cue-word density for bias. Any ILMU API failure degrades gracefully to heuristics, so ingestion never hard-fails."
+      - table:
+          header: ["Capability", "ILMU mode", "Heuristic fallback"]
+          rows:
+            - ["Summarization", "LLM, ≤3 neutral sentences", "First two sentences, trimmed"]
+            - ["Topic classification", "LLM constrained to 8-topic taxonomy", "Keyword scoring"]
+            - ["Bias scoring", "LLM score −1..1, 5-level lean", "Left/right cue-word density"]
+            - ["Q&A", "Grounded generation with cited ids", "Keyword retrieval, extractive"]
+      - h3: "2.3 Data Layer (prisma/schema.prisma)"
+      - p: "Prisma models: Source, Topic, Article (with status gate and bias fields), ChatSession, ChatMessage, ChatMessageCitation, and PipelineRun. Article.status (PENDING → REVIEWED → PUBLISHED / REJECTED) is the editorial gate: only PUBLISHED articles reach readers and the chatbot corpus. The schema is portable to PostgreSQL by changing one line."
+      - h3: "2.4 Presentation & API Layer"
+      - table:
+          header: ["Route", "Method", "Purpose"]
+          rows:
+            - ["/", "GET", "Feed with topic filter and search"]
+            - ["/article/[id]", "GET", "Article page with bias meter and related links"]
+            - ["/topics", "GET", "Topic overview grid"]
+            - ["/assistant", "GET/POST", "Chatbot UI + /api/chat endpoint"]
+            - ["/dashboard", "GET", "Stats, pipeline control, review queue"]
+            - ["/api/pipeline", "POST", "Run ingestion + AI processing"]
+            - ["/api/articles/[id]", "PATCH", "Editorial status transitions"]
+            - ["/api/sources", "POST", "Register a new RSS source"]
+            - ["/api/chat", "POST", "Grounded Q&A with citations"]
+
+  - heading: "3. Editorial Content Flow"
+    blocks:
+      - p: "The load-bearing design decision is that the AI never publishes autonomously. Every ingested article lands as PENDING and requires a human editorial decision before it becomes visible to readers or enters the chatbot corpus. Rejected articles are hidden from the feed and return 404 on their article page. This human-in-the-loop gate is the platform's core responsible-AI newsroom principle."
+      - table:
+          header: ["Transition", "Actor", "Effect"]
+          rows:
+            - ["Ingest → PENDING", "Pipeline", "Article stored with AI summary, topic, bias"]
+            - ["PENDING → PUBLISHED", "Editor", "Visible on site and in chatbot corpus"]
+            - ["PENDING → REJECTED", "Editor", "Hidden from feed; article page returns 404"]
+            - ["REJECTED → PENDING", "Editor", "Restored to the review queue"]
+
+  - heading: "4. Verification & GUI Test Results"
+    blocks:
+      - p: "The running application was tested end-to-end through the browser on the live dev server. All core flows passed."
+      - table:
+          header: ["#", "Test", "Result"]
+          rows:
+            - ["T1", "Topic filter: economy chip narrows feed to the budget article only", "PASS"]
+            - ["T2", "Search: 'carbon tax' query returns exactly the carbon-tax article", "PASS"]
+            - ["T3", "Article page: bias meter, AI summary callout, source link render", "PASS"]
+            - ["T4", "Editorial gate: rejecting an article hides it from the feed and 404s its page; restore works", "PASS"]
+            - ["T5", "Chatbot: budget question answered with a multi-article cited response", "PASS"]
+            - ["T6", "API validation: empty chat question, invalid status, and missing source fields all rejected with 400", "PASS"]
+
+  - heading: "5. Security Review"
+    blocks:
+      - p: "A code-level security review was performed on all API routes, libraries, pages, and configuration. The overall posture is reasonable for a hackathon build — parameterized queries throughout (no SQL injection), React text-node rendering everywhere (no XSS sinks), and clean input validation on several endpoints — but the platform is not production-ready from an access-control standpoint."
+      - h3: "5.1 Findings Summary"
+      - table:
+          header: ["Severity", "Finding", "Location"]
+          rows:
+            - ["Critical", "No authentication on mutating endpoints: anyone can run the pipeline (cost/DoS), create sources, or publish/reject articles, bypassing the editorial gate entirely", "api/pipeline, api/sources, api/articles/[id]"]
+            - ["High", "SSRF via user-supplied rssUrl fetched server-side with no scheme restriction or private-IP blocking (e.g. cloud metadata endpoints, internal services)", "api/sources + lib/pipeline.ts fetch"]
+            - ["High", "Prompt injection: external feed content is interpolated raw into LLM prompts; a hostile feed can influence summaries, bias scores, and chat answers shown site-wide", "lib/ai.ts prompts"]
+            - ["Medium", "Unhandled exceptions on malformed JSON bodies and invalid article ids produce 500s instead of 400/404", "all API routes"]
+            - ["Medium", "Unbounded input sizes: no max length on chat questions, feed responses, or item counts (LLM cost and memory DoS)", "api/chat, lib/pipeline.ts"]
+            - ["Medium", "No rate limiting on chat or pipeline endpoints", "all API routes"]
+            - ["Low", "Pipeline error messages returned verbatim to clients may leak internal detail", "api/pipeline"]
+            - ["Low", "Chat sessions are client-supplied identifiers with no ownership binding (future IDOR risk)", "api/chat"]
+      - h3: "5.2 What Already Works Well"
+      - bullets:
+          - "No SQL injection risk: all queries go through Prisma's parameterized client; no raw SQL anywhere"
+          - "No XSS: zero dangerouslySetInnerHTML; all external content renders as escaped React text nodes"
+          - "Secrets hygiene: .env is git-ignored; the ILMU API key is only ever read server-side"
+          - "Citation integrity: chatbot-cited article ids are validated against the corpus before persistence"
+          - "LLM outputs are constrained: topics allowlisted, bias scores clamped, JSON response format enforced"
+      - h3: "5.3 Recommended Remediations (Priority Order)"
+      - numbered:
+          - "Add authentication to the dashboard and all three mutating API routes (a shared ADMIN_TOKEN header check is sufficient for the hackathon; Auth.js sessions for production)"
+          - "Restrict rssUrl to https:// and block private/loopback/link-local resolved addresses; add fetch timeouts and response-size caps"
+          - "Cap input sizes: question ≤ 2000 chars, feed response ≤ 5 MB, items per feed ≤ 50; wrap req.json() parsing in try/catch returning 400"
+          - "Add per-IP rate limiting on /api/chat and a single-flight lock on /api/pipeline"
+          - "Return generic error messages to clients; log details server-side only"
+          - "Bind chat sessions to an httpOnly cookie before adding any history-rendering feature"
+
+  - heading: "6. Suggested Improvements"
+    blocks:
+      - h3: "6.1 Product & AI"
+      - numbered:
+          - "Semantic RAG: embed articles (pgvector) and use vector search for chatbot retrieval instead of keyword matching, improving answer relevance"
+          - "Streaming chat responses with server-sent events for a more responsive assistant"
+          - "Bias methodology page: publish how scores are computed, with per-claim citation links, to strengthen credibility"
+          - "Story clustering: group coverage of the same event across sources to show how different outlets frame it"
+          - "Daily digest newsletter generated from the day's top classified stories"
+      - h3: "6.2 Engineering & Operations"
+      - numbered:
+          - "Scheduled ingestion via Vercel Cron or a worker process, with full-text extraction (Readability) for complete article bodies"
+          - "PostgreSQL migration with pgvector when deploying; the Prisma schema change is one line"
+          - "Editor authentication (Auth.js) protecting /dashboard and mutation APIs"
+          - "Replace the regex RSS parser with a hardened XML parser (fast-xml-parser) and add per-source rate limits"
+          - "Deploy to Vercel with ISR caching for article pages; add security headers (CSP, X-Frame-Options) in next.config"
+          - "Observability: structured pipeline logs, error tracking, and LLM cost dashboards"
+      - h3: "6.3 Hackathon Pitch Angle"
+      - p: "The strongest demo narrative is the human-in-the-loop newsroom: AI does the heavy lifting (reading, summarizing, classifying, bias-scoring hundreds of articles), but a human editor owns every publication decision, and every chatbot answer carries auditable citations. Combined with the dual-mode AI engine (works offline, upgrades to ILMU with one environment variable), this demonstrates both responsible AI design and production readiness."
+
+  - heading: "7. Repository & Reproduction"
+    blocks:
+      - bullets:
+          - "Repository: github.com/davidgabrieledwin/ilmu-code-hackathon (policypulse/ directory)"
+          - "Stack: Next.js 16.5, React 19.3, TypeScript, Tailwind CSS 4, Prisma 6.19, SQLite"
+          - "Setup: npm install → npx prisma migrate dev → npx tsx prisma/seed.ts → npm run dev"
+          - "Optional AI: set ILMU_API_KEY (and optionally ILMU_API_BASE_URL, ILMU_MODEL) in .env"
+          - "Documentation: ARCHITECTURE.md and docs/architecture.drawio (editable diagram)"
